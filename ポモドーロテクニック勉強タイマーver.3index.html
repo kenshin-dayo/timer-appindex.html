@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sakurazaka Auto Timer Pro</title>
+    <style>
+        :root {
+            --sakura-pink: #ee82ee;
+            --work-color: #ee82ee;
+            --break-color: #4caf50;
+        }
+
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: #fdfafb;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            transition: background-color 0.5s;
+        }
+
+        .timer-container {
+            background: white;
+            padding: 40px;
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 320px;
+            border-top: 8px solid var(--sakura-pink);
+        }
+
+        #status {
+            font-size: 1.5rem;
+            color: var(--sakura-pink);
+            margin-bottom: 10px;
+            font-weight: bold;
+        }
+
+        #timer-display {
+            font-size: 5rem;
+            font-weight: bold;
+            color: #333;
+            margin: 10px 0;
+        }
+
+        .stats-container {
+            background-color: #f9f9f9;
+            border-radius: 10px;
+            padding: 15px;
+            margin: 20px 0;
+            font-size: 0.9rem;
+            color: #555;
+            display: flex;
+            justify-content: space-around;
+        }
+
+        .stat-box span {
+            display: block;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: var(--sakura-pink);
+        }
+
+        .controls button {
+            padding: 12px 20px;
+            font-size: 1rem;
+            cursor: pointer;
+            border: none;
+            border-radius: 25px;
+            margin: 5px;
+            font-weight: bold;
+            transition: opacity 0.2s;
+        }
+
+        .controls button:active { opacity: 0.7; }
+
+        .start-btn { background-color: var(--sakura-pink); color: white; width: 120px; }
+        .pause-btn { background-color: #ffb703; color: white; width: 120px; }
+        .reset-btn { background-color: #eee; color: #666; }
+        .clear-stats-btn { background-color: #f8d7da; color: #721c24; font-size: 0.8rem !important; }
+
+        .mode-indicator {
+            margin-top: 20px;
+            font-size: 0.8rem;
+            color: #aaa;
+        }
+    </style>
+</head>
+<body>
+
+<div class="timer-container">
+    <div id="status">集中タイム</div>
+    <div id="timer-display">25:00</div>
+    
+    <div class="stats-container">
+        <div class="stat-box">
+            集中回数
+            <span id="count-display">0</span>
+        </div>
+        <div class="stat-box">
+            累計時間
+            <span id="total-time-display">0分</span>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button class="start-btn" id="start-stop">スタート</button>
+        <button class="reset-btn" id="reset">タイマー戻す</button>
+        <br>
+        <button class="clear-stats-btn" id="clear-stats">記録をリセット</button>
+    </div>
+
+    <div class="mode-indicator">
+        次は: <span id="next-mode">休憩 (5分)</span>
+    </div>
+</div>
+
+<script>
+    let timeLeft = 25 * 60;
+    let timerId = null;
+    let isWorkMode = true;
+    
+    // 統計データ
+    let focusCount = 0;
+    let totalWorkMinutes = 0;
+
+    const display = document.getElementById('timer-display');
+    const statusText = document.getElementById('status');
+    const nextModeText = document.getElementById('next-mode');
+    const startBtn = document.getElementById('start-stop');
+    const resetBtn = document.getElementById('reset');
+    const clearStatsBtn = document.getElementById('clear-stats');
+    const countDisplay = document.getElementById('count-display');
+    const totalTimeDisplay = document.getElementById('total-time-display');
+
+    // 電子音を鳴らす (iOS/Android対策としてユーザー操作後にのみ音が出る設計を考慮)
+    function playSound() {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        oscillator.type = 'sine';
+        // 集中終了は高い音(880Hz)、休憩終了は少し低い音(660Hz)
+        oscillator.frequency.setValueAtTime(isWorkMode ? 880 : 660, audioCtx.currentTime); 
+        
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.5);
+    }
+
+    function updateDisplay() {
+        const minutes = Math.floor(timeLeft / 60);
+        const seconds = timeLeft % 60;
+        display.textContent = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    }
+
+    function updateStats() {
+        countDisplay.textContent = focusCount;
+        totalTimeDisplay.textContent = `${totalWorkMinutes}分`;
+    }
+
+    function switchMode() {
+        playSound(); 
+        
+        if (isWorkMode) {
+            // 集中タイムが終わった時の処理
+            focusCount++;
+            totalWorkMinutes += 25;
+            updateStats();
+
+            isWorkMode = false;
+            timeLeft = 5 * 60;
+            statusText.textContent = '休憩タイム';
+            statusText.style.color = '#4caf50';
+            nextModeText.textContent = '集中 (25分)';
+            document.querySelector('.timer-container').style.borderTopColor = '#4caf50';
+        } else {
+            // 休憩タイムが終わった時の処理
+            isWorkMode = true;
+            timeLeft = 25 * 60;
+            statusText.textContent = '集中タイム';
+            statusText.style.color = '#ee82ee';
+            nextModeText.textContent = '休憩 (5分)';
+            document.querySelector('.timer-container').style.borderTopColor = '#ee82ee';
+        }
+        updateDisplay();
+    }
+
+    function startTimer() {
+        if (timerId !== null) {
+            clearInterval(timerId);
+            timerId = null;
+            startBtn.textContent = 'スタート';
+            startBtn.className = 'start-btn';
+        } else {
+            startBtn.textContent = '一時停止';
+            startBtn.className = 'pause-btn';
+            timerId = setInterval(() => {
+                timeLeft--;
+                updateDisplay();
+                
+                if (timeLeft <= 0) {
+                    switchMode();
+                }
+            }, 1000);
+        }
+    }
+
+    // タイマーのみをリセット（現在のモードの最初に戻す）
+    function resetTimer() {
+        clearInterval(timerId);
+        timerId = null;
+        startBtn.textContent = 'スタート';
+        startBtn.className = 'start-btn';
+        timeLeft = isWorkMode ? 25 * 60 : 5 * 60;
+        updateDisplay();
+    }
+
+    // カウント記録のみをリセット
+    function clearStats() {
+        if(confirm("集中回数の記録をリセットしますか？")) {
+            focusCount = 0;
+            totalWorkMinutes = 0;
+            updateStats();
+        }
+    }
+
+    startBtn.addEventListener('click', startTimer);
+    resetBtn.addEventListener('click', resetTimer);
+    clearStatsBtn.addEventListener('click', clearStats);
+
+    updateDisplay();
+</script>
+
+</body>
+</html>
